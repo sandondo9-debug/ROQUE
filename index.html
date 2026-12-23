@@ -1197,6 +1197,12 @@
                 <button class="enviar-texto-btn" onclick="mostrarPantallaPOS()" style="margin-top:8px;">Conectar POS ${chevronRight}</button>
             </div>
             <div class="card">
+                <div class="card-title">Carta del bar</div>
+                <textarea id="negCarta" rows="8" maxlength="20000" placeholder="Un plato o trago por línea. Ej: Hamburguesa: pan, carne molida, lechuga" style="${campoEstilo}" disabled></textarea>
+                <button class="enviar-texto-btn" id="btnCarta" onclick="guardarCarta()" disabled>Guardar carta</button>
+                <div id="cartaStatus" class="status-msg status-muted" style="margin-top:10px; display:none;"></div>
+            </div>
+            <div class="card">
                 <div class="card-title">Datos del negocio</div>
                 <input type="text" id="negNombre" placeholder="Nombre del negocio" style="${campoEstilo}">
                 <input type="text" id="negDireccion" placeholder="Dirección" style="${campoEstilo}">
@@ -1208,6 +1214,8 @@
                 <div id="negocioStatus" class="status-msg status-muted" style="margin-top:10px; display:none;"></div>
             </div>
         `;
+
+        cargarCarta();
 
         const { data, error } = await supabaseClient
             .from('bares')
@@ -1229,6 +1237,40 @@
         document.getElementById('negAntiguedad').value = data.antiguedad || '';
         document.getElementById('negHorarios').value = data.horarios || '';
         document.getElementById('negSitio').value = data.sitio_web || '';
+    }
+
+    function estadoCarta(texto, tipo) {
+        const box = document.getElementById('cartaStatus');
+        if (!box) return;
+        box.style.display = 'block';
+        box.className = 'status-msg status-' + tipo;
+        box.textContent = texto;
+    }
+
+    async function cargarCarta() {
+        const { data, error } = await supabaseClient
+            .from('cartas')
+            .select('contenido')
+            .eq('bar_id', usuarioActual.bar_id)
+            .maybeSingle();
+
+        // Si falla la lectura, el cuadro queda bloqueado para no pisar la carta guardada
+        if (error) return estadoCarta('✕ No se pudo cargar la carta: ' + error.message, 'error');
+
+        const campo = document.getElementById('negCarta');
+        if (!campo) return;
+        campo.value = data ? data.contenido : '';
+        campo.disabled = false;
+        document.getElementById('btnCarta').disabled = false;
+    }
+
+    async function guardarCarta() {
+        const { error } = await supabaseClient
+            .from('cartas')
+            .upsert({ bar_id: usuarioActual.bar_id, contenido: document.getElementById('negCarta').value.trim() });
+
+        if (error) return estadoCarta('✕ No se pudo guardar: ' + error.message, 'error');
+        estadoCarta('✓ Carta guardada', 'ok');
     }
 
     async function guardarDatosNegocio() {
@@ -1560,10 +1602,14 @@
     // ---- ROQUE DECIDE: ¿esto es un reporte para anotar, o una pregunta para contestar? ----
     // Se usa para los 3 niveles (Operativo, Supervisión, Dirección).
     function esPregunta(texto) {
-        const t = texto.toLowerCase().trim();
+        const t = normalizar(texto).replace(/^[¿¡\s]+/, '').trim();
         if (t.endsWith('?')) return true;
-        if (/^(qué|que|cómo|como|cuánto|cuanto|cuántos|cuantos|cuál|cual|cuándo|cuando|dónde|donde|por qué|por que)\b/.test(t)) return true;
-        if (/compara|comparad|comparando/.test(t)) return true;
+        // Empezar con "Roque" siempre es hablarle a Roque
+        if (/^(che |hola )?roque\b/.test(t)) return true;
+        if (/^(que|como|cuanto|cuantos|cuanta|cuantas|cual|cuales|cuando|donde|quien|quienes|por que|decime|contame|sabes)\b/.test(t)) return true;
+        // "se rompió algo", "falta alguna cosa", "alguna novedad"
+        if (/\b(algo|alguien|alguno|alguna|algun|novedades|novedad)\b/.test(t)) return true;
+        if (/compara/.test(t)) return true;
         return false;
     }
 
