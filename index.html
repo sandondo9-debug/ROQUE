@@ -1205,8 +1205,8 @@
             </div>
             <div class="card">
                 <div class="card-title">Carta del bar</div>
-                <textarea id="negCarta" rows="8" maxlength="20000" placeholder="Un plato o trago por línea. Ej: Hamburguesa: pan, carne molida, lechuga" style="${campoEstilo}" disabled></textarea>
-                <button class="enviar-texto-btn" id="btnCarta" onclick="guardarCarta()" disabled>Guardar carta</button>
+                <input type="file" id="negArchivo" accept=".txt,.csv,.xlsx,.xls,.pdf" style="display:none" onchange="subirCarta(this)">
+                <button class="enviar-texto-btn" id="btnCarta" onclick="document.getElementById('negArchivo').click()">Subir carta</button>
                 <div id="cartaStatus" class="status-msg status-muted" style="margin-top:10px; display:none;"></div>
             </div>
             <div class="card">
@@ -1261,23 +1261,76 @@
             .eq('bar_id', usuarioActual.bar_id)
             .maybeSingle();
 
-        // Si falla la lectura, el cuadro queda bloqueado para no pisar la carta guardada
-        if (error) return estadoCarta('✕ No se pudo cargar la carta: ' + error.message, 'error');
-
-        const campo = document.getElementById('negCarta');
-        if (!campo) return;
-        campo.value = data ? data.contenido : '';
-        campo.disabled = false;
-        document.getElementById('btnCarta').disabled = false;
+        if (error) return estadoCarta('✕ No se pudo consultar la carta: ' + error.message, 'error');
+        if (data && data.contenido) estadoCarta('✓ Carta cargada. Podés subir otra para reemplazarla.', 'ok');
     }
 
-    async function guardarCarta() {
-        const { error } = await supabaseClient
-            .from('cartas')
-            .upsert({ bar_id: usuarioActual.bar_id, contenido: document.getElementById('negCarta').value.trim() });
+    // Carga una librería solo cuando hace falta
+    function cargarLibreria(url) {
+        return new Promise((ok, mal) => {
+            if (document.querySelector(`script[src="${url}"]`)) return ok();
+            const script = document.createElement('script');
+            script.src = url;
+            script.onload = ok;
+            script.onerror = () => { script.remove(); mal(new Error('No se pudo cargar el lector de archivos')); };
+            document.head.appendChild(script);
+        });
+    }
 
-        if (error) return estadoCarta('✕ No se pudo guardar: ' + error.message, 'error');
-        estadoCarta('✓ Carta guardada', 'ok');
+    async function leerTextoDeArchivo(archivo) {
+        const tipo = archivo.name.split('.').pop().toLowerCase();
+
+        if (tipo === 'txt' || tipo === 'csv') {
+            const datos = await archivo.arrayBuffer();
+            try {
+                return new TextDecoder('utf-8', { fatal: true }).decode(datos);
+            } catch {
+                return new TextDecoder('windows-1252').decode(datos); // CSV de Excel
+            }
+        }
+
+        if (tipo === 'xlsx' || tipo === 'xls') {
+            await cargarLibreria('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+            const libro = XLSX.read(await archivo.arrayBuffer(), { type: 'array' });
+            return libro.SheetNames.map(n => XLSX.utils.sheet_to_csv(libro.Sheets[n], { blankrows: false })).join('\n');
+        }
+
+        if (tipo === 'pdf') {
+            const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+            await cargarLibreria(base + 'pdf.min.js');
+            pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js';
+            const pdf = await pdfjsLib.getDocument({ data: await archivo.arrayBuffer(), isEvalSupported: false }).promise;
+            let texto = '';
+            for (let i = 1; i <= pdf.numPages; i++) {
+                const contenido = await (await pdf.getPage(i)).getTextContent();
+                texto += contenido.items.map(x => x.str + (x.hasEOL ? '\n' : ' ')).join('') + '\n';
+            }
+            return texto;
+        }
+
+        throw new Error('Formato no admitido. Usá PDF, Excel, CSV o texto.');
+    }
+
+    async function subirCarta(input) {
+        const archivo = input.files[0];
+        input.value = ''; // permite volver a elegir el mismo archivo
+        if (!archivo) return;
+        estadoCarta('Leyendo archivo...', 'muted');
+
+        try {
+            const texto = (await leerTextoDeArchivo(archivo)).replace(/[ \t]+/g, ' ').trim();
+            if (texto.length < 10) throw new Error('No encontré texto. Si es una foto o un PDF escaneado, todavía no puedo leerlo.');
+            if (texto.length > 20000) throw new Error('El archivo es demasiado largo. Subí solo la carta.');
+
+            const { error } = await supabaseClient
+                .from('cartas')
+                .upsert({ bar_id: usuarioActual.bar_id, contenido: texto });
+            if (error) throw new Error(error.message);
+
+            estadoCarta('✓ Carta cargada: ' + archivo.name, 'ok');
+        } catch (e) {
+            estadoCarta('✕ ' + e.message, 'error');
+        }
     }
 
     async function guardarDatosNegocio() {
