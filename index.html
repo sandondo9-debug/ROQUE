@@ -453,6 +453,13 @@
             opacity: 0.4;
             cursor: not-allowed;
         }
+    
+        /* Barras de desplazamiento oscuras */
+        :root { color-scheme: dark; }
+        * { scrollbar-color: #2f353d var(--bg-color); }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: var(--bg-color); }
+        ::-webkit-scrollbar-thumb { background: #2f353d; border-radius: 4px; }
     </style>
 </head>
 <body>
